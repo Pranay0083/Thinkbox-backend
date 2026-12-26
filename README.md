@@ -1,6 +1,44 @@
 # ThinkBox - Learning Management System API
 
-A robust education platform API built with Node.js, Express, and MongoDB for managing courses, enrollments, and user interactions.
+[![CI](https://github.com/Pranay0083/Thinkbox-backend/actions/workflows/ci.yml/badge.svg)](https://github.com/Pranay0083/Thinkbox-backend/actions/workflows/ci.yml)
+
+REST API for Thinkbox, an e-learning app: courses with video lessons, enrollments, and JWT auth with role-based access for students, teachers and admins.
+
+![Demo of the Thinkbox frontend running on this API: browse courses, enroll, watch a lesson, open the instructor's New Course form](https://raw.githubusercontent.com/Pranay0083/Think-Box-an-E-learning-Platform/main/docs/media/demo.gif)
+
+The React frontend lives in [Think-Box-an-E-learning-Platform](https://github.com/Pranay0083/Think-Box-an-E-learning-Platform).
+
+## Quick start
+
+With Docker running:
+
+```bash
+docker compose up --build
+```
+
+That starts MongoDB, seeds demo data (`scripts/seed.js`), and serves the API on [http://localhost:4000](http://localhost:4000). Try it:
+
+```bash
+curl http://localhost:4000/api/courses
+curl -X POST http://localhost:4000/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"student@thinkbox.dev","password":"thinkbox123"}'
+```
+
+Demo logins: `student@thinkbox.dev` and `teacher@thinkbox.dev`, both with password `thinkbox123`.
+
+### Full stack (API + frontend)
+
+Clone the frontend next to this repo, then use the `web` profile:
+
+```bash
+git clone https://github.com/Pranay0083/Thinkbox-backend.git
+git clone https://github.com/Pranay0083/Think-Box-an-E-learning-Platform.git
+cd Thinkbox-backend
+docker compose --profile web up --build
+```
+
+Open [http://localhost:3000](http://localhost:3000). Stop with `docker compose down` (add `-v` to wipe the database). If port 27017, 4000 or 3000 is taken, set `MONGO_PORT`, `BACKEND_PORT` or `WEB_PORT`, e.g. `MONGO_PORT=27018 docker compose up`.
 
 ## Features
 
@@ -30,6 +68,9 @@ A robust education platform API built with Node.js, Express, and MongoDB for man
 ## Project Structure
 
 ```
+scripts/
+├── seed.js                 # Idempotent demo data (npm run seed)
+└── seed.test.js            # MongoDB integration test
 src/
 ├── app.js                  # Express app entry point
 ├── config/
@@ -83,15 +124,10 @@ npm install
 
 ### Environment Setup
 
-Create a `.env` file in the root directory:
+Copy the example file and fill in real values. `.env.example` lists every variable the code reads.
 
-```env
-PORT=3000
-MONGO_URI=your_mongodb_connection_string
-JWT_SECRET=your_jwt_secret_here
-CORS_ORIGIN=http://localhost:3000
-LOG_LEVEL=info
-NODE_ENV=development
+```bash
+cp .env.example .env
 ```
 
 | Variable | Description | Default |
@@ -101,11 +137,15 @@ NODE_ENV=development
 | `JWT_SECRET` | Secret key for signing JWTs | — |
 | `CORS_ORIGIN` | Allowed origin for CORS | `*` |
 | `LOG_LEVEL` | Pino log level (`debug`, `info`, `warn`, `error`) | `info` |
-| `NODE_ENV` | Environment (`development` / `production`) | — |
+| `NODE_ENV` | `production` logs JSON; anything else pretty-prints | — |
+| `MONGODB_TEST_URI` | Only for `npm test`: enables the MongoDB integration test (drops that database) | — |
 
 ### Running
 
 ```bash
+# Load demo users and courses (idempotent, safe to re-run)
+npm run seed
+
 # Development (with hot reload)
 npm run dev
 
@@ -118,6 +158,15 @@ npm start
 ```bash
 npm test
 ```
+
+Unit tests run without a database. To include the MongoDB integration test (seed idempotency), point it at a throwaway database:
+
+```bash
+docker compose up -d mongo
+MONGODB_TEST_URI=mongodb://localhost:27017/thinkbox-test npm test
+```
+
+CI runs lint and the full test suite against a MongoDB service container on every push and pull request.
 
 ### Linting
 
