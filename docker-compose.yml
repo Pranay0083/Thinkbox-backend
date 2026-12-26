@@ -1,0 +1,60 @@
+# One-command local stack: MongoDB + demo seed + API (+ optional React frontend).
+#
+#   docker compose up --build                 # API only   -> http://localhost:4000
+#   docker compose --profile web up --build   # API + web  -> http://localhost:3000
+#
+# The `web` profile builds ../Think-Box-an-E-learning-Platform, so clone the
+# frontend repo next to this one first. Ports are bound to 127.0.0.1 only.
+
+services:
+  mongo:
+    image: mongo:7
+    ports:
+      - "127.0.0.1:${MONGO_PORT:-27017}:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Runs once, upserts demo users and courses, then exits.
+  seed:
+    build: .
+    command: ["node", "scripts/seed.js"]
+    environment:
+      MONGODB_URI: mongodb://mongo:27017/thinkbox
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+  backend:
+    build: .
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-4000}:4000"
+    environment:
+      PORT: 4000
+      MONGODB_URI: mongodb://mongo:27017/thinkbox
+      JWT_SECRET: ${JWT_SECRET:-local-dev-only-not-a-real-secret}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
+      LOG_LEVEL: info
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+
+  web:
+    profiles: ["web"]
+    build:
+      context: ../Think-Box-an-E-learning-Platform
+      args:
+        # Baked into the JS bundle and called from the browser, so it must be
+        # the host URL of the API, not the in-network name `backend`.
+        REACT_APP_API_URL: http://localhost:${BACKEND_PORT:-4000}
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:80"
+    depends_on:
+      - backend
+
+volumes:
+  mongo-data:
