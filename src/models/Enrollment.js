@@ -7,4 +7,8 @@ const enrollmentSchema = new mongoose.Schema({
   completedAt: Date
 });
 
+// One enrollment per (user, course). The database enforces this, so two
+// simultaneous enroll requests cannot both succeed.
+enrollmentSchema.index({ user: 1, course: 1 }, { unique: true });
+
 module.exports = mongoose.model('Enrollment', enrollmentSchema);
