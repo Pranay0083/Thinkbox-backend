@@ -3,6 +3,9 @@ const User = require('../models/User');
 const jwt = require('../utils/jwtUtils');
 const logger = require('../utils/logger');
 
+// Roles a user may pick at signup. `admin` is never self-assignable.
+const SELF_SIGNUP_ROLES = ['student', 'teacher'];
+
 const ALLOWED_REGISTER_FIELDS = [
   'name', 'email', 'password', 'image', 'expertise',
   'bio', 'about', 'achievements', 'socialLinks',
@@ -26,6 +29,10 @@ exports.register = async (req, res) => {
     if (fields.password.length < 8) {
       return res.status(400).json({ message: 'Password must be at least 8 characters' });
     }
+    const role = req.body.role === undefined ? 'student' : req.body.role;
+    if (!SELF_SIGNUP_ROLES.includes(role)) {
+      return res.status(400).json({ message: 'Role must be student or teacher' });
+    }
 
     const existingUser = await User.findOne({ email: fields.email });
     if (existingUser) {
@@ -36,12 +43,14 @@ exports.register = async (req, res) => {
     const user = new User({
       ...fields,
       password_hash: hashedPassword,
-      role: 'student',
+      role,
     });
     delete user.password;
 
     await user.save();
-    res.status(201).json({ message: 'User created successfully', userId: user._id });
+    // Same shape as login, so the client is signed in straight after signup.
+    const token = jwt.generateToken(user);
+    res.status(201).json({ message: 'User created successfully', userId: user._id, token });
   } catch (error) {
     logger.error({ err: error }, 'Registration failed');
     res.status(400).json({ message: 'Error creating user' });
