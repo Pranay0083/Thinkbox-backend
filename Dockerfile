@@ -7,4 +7,4 @@ COPY scripts ./scripts
 ENV NODE_ENV=production
 EXPOSE 4000
 USER node
-CMD ["node", "src/app.js"]
+CMD ["node", "src/server.js"]
