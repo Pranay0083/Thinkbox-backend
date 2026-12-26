@@ -1,4 +1,9 @@
 const Course = require('../models/Course');
+const Enrollment = require('../models/Enrollment');
+
+// Public course responses leave out lesson video URLs; those are served by
+// GET /api/courses/:id/content to enrolled students, the owner and admins.
+const HIDE_VIDEO_URLS = '-modules.lessons.videoUrl';
 
 const ALLOWED_COURSE_FIELDS = [
   'title', 'description', 'category', 'image', 'duration',
@@ -15,7 +20,7 @@ function pick(obj, keys) {
 
 exports.getAllCourses = async (req, res, next) => {
   try {
-    const courses = await Course.find().populate('instructor', 'name');
+    const courses = await Course.find().select(HIDE_VIDEO_URLS).populate('instructor', 'name');
     res.json(courses);
   } catch (error) {
     next(error);
@@ -24,9 +29,30 @@ exports.getAllCourses = async (req, res, next) => {
 
 exports.getCourse = async (req, res, next) => {
   try {
+    const course = await Course.findById(req.params.id).select(HIDE_VIDEO_URLS).populate('instructor', 'name');
+    if (!course) {
+      return res.status(404).json({ message: 'Course not found' });
+    }
+    res.json(course);
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Full course including lesson video URLs. Allowed for admins, the course's
+// own instructor, and users enrolled in it; everyone else gets 403.
+exports.getCourseContent = async (req, res, next) => {
+  try {
     const course = await Course.findById(req.params.id).populate('instructor', 'name');
     if (!course) {
       return res.status(404).json({ message: 'Course not found' });
+    }
+    const isOwner = course.instructor && course.instructor._id.toString() === req.user.id;
+    const isAdmin = req.user.role === 'admin';
+    const isEnrolled = !isOwner && !isAdmin
+      && await Enrollment.exists({ user: req.user.id, course: course._id });
+    if (!isOwner && !isAdmin && !isEnrolled) {
+      return res.status(403).json({ message: 'Enroll in this course to watch its lessons' });
     }
     res.json(course);
   } catch (error) {

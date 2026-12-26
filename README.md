@@ -1,17 +1,56 @@
 # ThinkBox - Learning Management System API
 
-A robust education platform API built with Node.js, Express, and MongoDB for managing courses, enrollments, and user interactions.
+[![CI](https://github.com/Pranay0083/Thinkbox-backend/actions/workflows/ci.yml/badge.svg)](https://github.com/Pranay0083/Thinkbox-backend/actions/workflows/ci.yml)
+
+REST API for Thinkbox, an e-learning app: courses with video lessons, enrollments, and JWT auth with role-based access for students, teachers and admins.
+
+![Demo of the Thinkbox frontend running on this API: browse courses, enroll, watch a lesson, open the instructor's New Course form](https://raw.githubusercontent.com/Pranay0083/Think-Box-an-E-learning-Platform/main/docs/media/demo.gif)
+
+The React frontend lives in [Think-Box-an-E-learning-Platform](https://github.com/Pranay0083/Think-Box-an-E-learning-Platform).
+
+## Quick start
+
+With Docker running:
+
+```bash
+docker compose up --build
+```
+
+That starts MongoDB, seeds demo data (`scripts/seed.js`), and serves the API on [http://localhost:4000](http://localhost:4000). Try it:
+
+```bash
+curl http://localhost:4000/api/courses
+curl -X POST http://localhost:4000/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"student@thinkbox.dev","password":"thinkbox123"}'
+```
+
+Demo logins: `student@thinkbox.dev` and `teacher@thinkbox.dev`, both with password `thinkbox123`.
+
+### Full stack (API + frontend)
+
+Clone the frontend next to this repo, then use the `web` profile:
+
+```bash
+git clone https://github.com/Pranay0083/Thinkbox-backend.git
+git clone https://github.com/Pranay0083/Think-Box-an-E-learning-Platform.git
+cd Thinkbox-backend
+docker compose --profile web up --build
+```
+
+Open [http://localhost:3000](http://localhost:3000). Stop with `docker compose down` (add `-v` to wipe the database). If port 27017, 4000 or 3000 is taken, set `MONGO_PORT`, `BACKEND_PORT` or `WEB_PORT`, e.g. `MONGO_PORT=27018 docker compose up`.
 
 ## Features
 
 - **Authentication & Authorization** — JWT-based auth with 7-day token expiry
 - **User Management** — Student, Teacher, and Admin roles with role-based access control
 - **Course Management** — Full CRUD with ownership checks
-- **Enrollment System** — Enroll / unenroll with duplicate protection
+- **Enrollment System** — Enroll / unenroll; a unique index blocks duplicates and the course's student count is updated atomically
+- **Gated lessons** — Lesson video URLs are only served to enrolled students, the course's instructor, and admins
 - **Payment Integration** — Session creation (Razorpay integration coming soon)
 - **Security Hardened** — Helmet, rate limiting, CORS restrictions, field whitelisting
 - **Structured Logging** — Pino logger with pretty-print in development
-- **Linting & Testing** — ESLint (flat config) and Jest unit tests
+- **Linting & Testing** — ESLint (flat config), Jest unit tests, and supertest API tests against MongoDB
 
 ## Tech Stack
 
@@ -24,14 +63,19 @@ A robust education platform API built with Node.js, Express, and MongoDB for man
 | Security | Helmet, express-rate-limit, CORS |
 | Logging | Pino + pino-pretty |
 | Validation | express-validator |
-| Testing | Jest |
+| Testing | Jest + supertest |
 | Linting | ESLint v9 (flat config) |
 
 ## Project Structure
 
 ```
+scripts/
+├── seed.js                 # Idempotent demo data (npm run seed)
+└── seed.test.js            # MongoDB integration test
 src/
-├── app.js                  # Express app entry point
+├── app.js                  # Builds and exports the Express app
+├── server.js               # Entry point: connects to MongoDB and listens
+├── app.test.js             # API integration tests (supertest + MongoDB)
 ├── config/
 │   ├── database.js         # MongoDB connection
 │   └── database.test.js    # Connection unit tests
@@ -83,15 +127,10 @@ npm install
 
 ### Environment Setup
 
-Create a `.env` file in the root directory:
+Copy the example file and fill in real values. `.env.example` lists every variable the code reads.
 
-```env
-PORT=3000
-MONGO_URI=your_mongodb_connection_string
-JWT_SECRET=your_jwt_secret_here
-CORS_ORIGIN=http://localhost:3000
-LOG_LEVEL=info
-NODE_ENV=development
+```bash
+cp .env.example .env
 ```
 
 | Variable | Description | Default |
@@ -101,11 +140,15 @@ NODE_ENV=development
 | `JWT_SECRET` | Secret key for signing JWTs | — |
 | `CORS_ORIGIN` | Allowed origin for CORS | `*` |
 | `LOG_LEVEL` | Pino log level (`debug`, `info`, `warn`, `error`) | `info` |
-| `NODE_ENV` | Environment (`development` / `production`) | — |
+| `NODE_ENV` | `production` logs JSON; anything else pretty-prints | — |
+| `MONGODB_TEST_URI` | Only for `npm test`: enables the MongoDB integration tests (they drop their test databases) | — |
 
 ### Running
 
 ```bash
+# Load demo users and courses (idempotent, safe to re-run)
+npm run seed
+
 # Development (with hot reload)
 npm run dev
 
@@ -119,6 +162,15 @@ npm start
 npm test
 ```
 
+Unit tests run without a database. The integration tests (API flows in `src/app.test.js`, seed idempotency in `scripts/seed.test.js`) need MongoDB and are skipped unless `MONGODB_TEST_URI` points at a throwaway database:
+
+```bash
+docker compose up -d mongo
+MONGODB_TEST_URI=mongodb://localhost:27017/thinkbox-test npm test
+```
+
+CI runs lint and the full test suite against a MongoDB service container on every push and pull request.
+
 ### Linting
 
 ```bash
@@ -131,7 +183,7 @@ npm run lint
 
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
-| POST | `/api/auth/register` | No | Register a new student account |
+| POST | `/api/auth/register` | No | Register as `student` (default) or `teacher`; returns a JWT like login |
 | POST | `/api/auth/login` | No | Login and receive JWT |
 | POST | `/api/auth/logout` | No | Logout |
 | GET | `/api/auth/me` | Yes | Get current authenticated user |
@@ -149,7 +201,8 @@ npm run lint
 | Method | Endpoint | Auth | Role | Description |
 |--------|----------|------|------|-------------|
 | GET | `/api/courses` | No | — | List all courses |
-| GET | `/api/courses/:id` | No | — | Get course details |
+| GET | `/api/courses/:id` | No | — | Get course details (lesson video URLs omitted) |
+| GET | `/api/courses/:id/content` | Yes | Enrolled / owner / admin | Full course including lesson video URLs; 403 otherwise |
 | POST | `/api/courses` | Yes | Teacher/Admin | Create a course |
 | PUT | `/api/courses/:id` | Yes | Teacher/Admin | Update a course |
 | DELETE | `/api/courses/:id` | Yes | Teacher/Admin | Delete a course |
@@ -159,8 +212,8 @@ npm run lint
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
 | GET | `/api/enrollments` | Yes | Get user's enrollments |
-| POST | `/api/enrollments/:courseId` | Yes | Enroll in a course |
-| DELETE | `/api/enrollments/:courseId` | Yes | Cancel enrollment |
+| POST | `/api/enrollments/:courseId` | Yes | Enroll in a course (increments the course's `students`) |
+| DELETE | `/api/enrollments/:courseId` | Yes | Cancel enrollment (decrements `students`) |
 
 ### Instructors
 
@@ -184,7 +237,8 @@ This API implements the following security measures:
 - **CORS** — Configurable allowed origins via `CORS_ORIGIN`
 - **JWT expiration** — Tokens expire after 7 days
 - **Password hashing** — bcrypt with salt rounds of 10
-- **Field whitelisting** — Registration, user updates, and course updates only accept allowed fields (prevents mass assignment / role escalation)
+- **Field whitelisting** — Registration, user updates, and course updates only accept allowed fields (prevents mass assignment)
+- **Role allow-list** — Signup accepts only `student` or `teacher`; `admin` can't be self-assigned
 - **Error sanitization** — Internal error details are never exposed to clients
 - **Body size limit** — JSON payloads limited to 1 MB
 
