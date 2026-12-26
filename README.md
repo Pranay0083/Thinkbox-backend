@@ -45,11 +45,12 @@ Open [http://localhost:3000](http://localhost:3000). Stop with `docker compose d
 - **Authentication & Authorization** — JWT-based auth with 7-day token expiry
 - **User Management** — Student, Teacher, and Admin roles with role-based access control
 - **Course Management** — Full CRUD with ownership checks
-- **Enrollment System** — Enroll / unenroll with duplicate protection
+- **Enrollment System** — Enroll / unenroll; a unique index blocks duplicates and the course's student count is updated atomically
+- **Gated lessons** — Lesson video URLs are only served to enrolled students, the course's instructor, and admins
 - **Payment Integration** — Session creation (Razorpay integration coming soon)
 - **Security Hardened** — Helmet, rate limiting, CORS restrictions, field whitelisting
 - **Structured Logging** — Pino logger with pretty-print in development
-- **Linting & Testing** — ESLint (flat config) and Jest unit tests
+- **Linting & Testing** — ESLint (flat config), Jest unit tests, and supertest API tests against MongoDB
 
 ## Tech Stack
 
@@ -62,7 +63,7 @@ Open [http://localhost:3000](http://localhost:3000). Stop with `docker compose d
 | Security | Helmet, express-rate-limit, CORS |
 | Logging | Pino + pino-pretty |
 | Validation | express-validator |
-| Testing | Jest |
+| Testing | Jest + supertest |
 | Linting | ESLint v9 (flat config) |
 
 ## Project Structure
@@ -72,7 +73,9 @@ scripts/
 ├── seed.js                 # Idempotent demo data (npm run seed)
 └── seed.test.js            # MongoDB integration test
 src/
-├── app.js                  # Express app entry point
+├── app.js                  # Builds and exports the Express app
+├── server.js               # Entry point: connects to MongoDB and listens
+├── app.test.js             # API integration tests (supertest + MongoDB)
 ├── config/
 │   ├── database.js         # MongoDB connection
 │   └── database.test.js    # Connection unit tests
@@ -138,7 +141,7 @@ cp .env.example .env
 | `CORS_ORIGIN` | Allowed origin for CORS | `*` |
 | `LOG_LEVEL` | Pino log level (`debug`, `info`, `warn`, `error`) | `info` |
 | `NODE_ENV` | `production` logs JSON; anything else pretty-prints | — |
-| `MONGODB_TEST_URI` | Only for `npm test`: enables the MongoDB integration test (drops that database) | — |
+| `MONGODB_TEST_URI` | Only for `npm test`: enables the MongoDB integration tests (they drop their test databases) | — |
 
 ### Running
 
@@ -159,7 +162,7 @@ npm start
 npm test
 ```
 
-Unit tests run without a database. To include the MongoDB integration test (seed idempotency), point it at a throwaway database:
+Unit tests run without a database. The integration tests (API flows in `src/app.test.js`, seed idempotency in `scripts/seed.test.js`) need MongoDB and are skipped unless `MONGODB_TEST_URI` points at a throwaway database:
 
 ```bash
 docker compose up -d mongo
@@ -180,7 +183,7 @@ npm run lint
 
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
-| POST | `/api/auth/register` | No | Register a new student account |
+| POST | `/api/auth/register` | No | Register as `student` (default) or `teacher`; returns a JWT like login |
 | POST | `/api/auth/login` | No | Login and receive JWT |
 | POST | `/api/auth/logout` | No | Logout |
 | GET | `/api/auth/me` | Yes | Get current authenticated user |
@@ -198,7 +201,8 @@ npm run lint
 | Method | Endpoint | Auth | Role | Description |
 |--------|----------|------|------|-------------|
 | GET | `/api/courses` | No | — | List all courses |
-| GET | `/api/courses/:id` | No | — | Get course details |
+| GET | `/api/courses/:id` | No | — | Get course details (lesson video URLs omitted) |
+| GET | `/api/courses/:id/content` | Yes | Enrolled / owner / admin | Full course including lesson video URLs; 403 otherwise |
 | POST | `/api/courses` | Yes | Teacher/Admin | Create a course |
 | PUT | `/api/courses/:id` | Yes | Teacher/Admin | Update a course |
 | DELETE | `/api/courses/:id` | Yes | Teacher/Admin | Delete a course |
@@ -208,8 +212,8 @@ npm run lint
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
 | GET | `/api/enrollments` | Yes | Get user's enrollments |
-| POST | `/api/enrollments/:courseId` | Yes | Enroll in a course |
-| DELETE | `/api/enrollments/:courseId` | Yes | Cancel enrollment |
+| POST | `/api/enrollments/:courseId` | Yes | Enroll in a course (increments the course's `students`) |
+| DELETE | `/api/enrollments/:courseId` | Yes | Cancel enrollment (decrements `students`) |
 
 ### Instructors
 
@@ -233,7 +237,8 @@ This API implements the following security measures:
 - **CORS** — Configurable allowed origins via `CORS_ORIGIN`
 - **JWT expiration** — Tokens expire after 7 days
 - **Password hashing** — bcrypt with salt rounds of 10
-- **Field whitelisting** — Registration, user updates, and course updates only accept allowed fields (prevents mass assignment / role escalation)
+- **Field whitelisting** — Registration, user updates, and course updates only accept allowed fields (prevents mass assignment)
+- **Role allow-list** — Signup accepts only `student` or `teacher`; `admin` can't be self-assigned
 - **Error sanitization** — Internal error details are never exposed to clients
 - **Body size limit** — JSON payloads limited to 1 MB
 
